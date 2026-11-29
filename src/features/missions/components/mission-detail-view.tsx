@@ -245,6 +245,7 @@ export function MissionDetailView({ missionId }: MissionDetailViewProps) {
             myRole={role}
             currentUserId={currentUserId}
             initialMembers={members}
+            onTransferred={loadData}
           />
 
           {editable && (

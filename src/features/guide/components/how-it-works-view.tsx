@@ -239,14 +239,14 @@ const FEATURES: FeatureTab[] = [
     description:
       'Share any mission you own with other Lockin users by email. Each person gets exactly one role, and the owner can change or revoke it at any time.',
     whatItDoes: [
-      'Owner: full control, including sharing, changing roles, removing people, archiving and deleting.',
+      'Owner: full control, including sharing, changing roles, removing people, transferring ownership, archiving and deleting.',
       'Can edit: do everything in the mission (steps, runways, re-plans, time tracking) except manage people, archive or delete it.',
       'Can view: see the exact same UI in read-only mode. All controls are disabled and every write is rejected by the server.',
     ],
     howItWorks: [
       'Open a mission, click Share, enter the email of a teammate (they need a Lockin account), and pick Can view or Can edit.',
       'Use the Missions page filters: My Missions shows what you own, Shared with me shows what others gave you.',
-      'Owners see every member in the dialog, can switch roles instantly or remove someone; members can leave on their own.',
+      'Owners see every member in the dialog, can switch roles instantly or remove someone; members can leave on their own. An owner can also transfer ownership to another Lockin user: they become the owner and you become an editor.',
     ],
     systemAction:
       'Permissions are re-checked on the server for every single request (never trusted from the browser or cached in the session), so removing someone takes effect immediately. Non-members get "not found" so private missions are never revealed. Membership changes are written to the activity log.',

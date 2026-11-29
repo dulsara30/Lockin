@@ -9,7 +9,8 @@ export type ActivityEventType =
   | 'member_added'
   | 'member_role_changed'
   | 'member_removed'
-  | 'schedule_changed';
+  | 'schedule_changed'
+  | 'ownership_transferred';
 
 export interface IActivity extends Document {
   _id: mongoose.Types.ObjectId;
@@ -41,6 +42,7 @@ const ActivitySchema = new Schema<IActivity>(
         'member_role_changed',
         'member_removed',
         'schedule_changed',
+        'ownership_transferred',
       ],
       required: true,
     },

@@ -270,6 +270,8 @@ describe('Lockin tool catalog invariants', () => {
         'archive_mission',
         'delete_runway',
         'delete_step',
+        'leave_mission',
+        'transfer_ownership',
         'remove_member',
         'update_member_role',
       ].sort()
@@ -387,6 +389,33 @@ describe('tool date inputs', () => {
           expect(new RegExp(pattern).test('2026-12-01'), tool.name + '.' + key).toBe(true);
         }
       }
+    }
+  });
+});
+
+describe('tool parity with the app', () => {
+  const names = tools.map((t) => t.name);
+
+  it('covers the non-destructive things a normal user can do', () => {
+    for (const n of [
+      'mark_day_failed',
+      'get_step_time_logs',
+      'get_daily_brief',
+      'update_settings',
+      'transfer_ownership',
+      'leave_mission',
+    ]) {
+      expect(names).toContain(n);
+    }
+  });
+
+  it('transfer needs the confirmation step and keeps secrets out of settings', () => {
+    const t = tools.find((x) => x.name === 'transfer_ownership')!;
+    expect(t.tier).toBe('critical');
+    expect(typeof t.preview).toBe('function');
+    const settings = tools.find((x) => x.name === 'update_settings')!;
+    for (const k of ['strictSchedule', 'geminiApiKey', 'encryptedGeminiKey']) {
+      expect(Object.keys(settings.input.shape)).not.toContain(k);
     }
   });
 });

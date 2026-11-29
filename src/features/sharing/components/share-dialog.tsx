@@ -18,6 +18,7 @@ import {
   actionLeaveMission,
   actionListMembers,
   actionRemoveMember,
+  actionTransferOwnership,
   actionUpdateMemberRole,
 } from '@/features/sharing/actions';
 import type { MemberRole, MissionRole } from '@/lib/access';
@@ -37,6 +38,8 @@ interface ShareDialogProps {
   myRole: MissionRole;
   currentUserId: string;
   initialMembers: MemberItem[];
+  /** Called after ownership moved, so the page can reload with the new role. */
+  onTransferred?: () => void;
 }
 
 function initials(name: string) {
@@ -77,6 +80,7 @@ export function ShareDialog({
   myRole,
   currentUserId,
   initialMembers,
+  onTransferred,
 }: ShareDialogProps) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -84,6 +88,9 @@ export function ShareDialog({
   const [email, setEmail] = React.useState('');
   const [role, setRole] = React.useState<MemberRole>('viewer');
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [transferEmail, setTransferEmail] = React.useState('');
+  const [transferTitle, setTransferTitle] = React.useState('');
+  const [confirmingTransfer, setConfirmingTransfer] = React.useState(false);
   const isOwner = myRole === 'owner';
 
   React.useEffect(() => {
@@ -110,6 +117,28 @@ export function ShareDialog({
       toast.success('Access granted');
       setEmail('');
       await reload();
+    } else {
+      toast.error(res.error);
+    }
+  };
+
+  const handleTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('transfer');
+    const res = await actionTransferOwnership({
+      missionId,
+      email: transferEmail,
+      confirmTitle: transferTitle,
+    });
+    setBusy(null);
+    if (res.success) {
+      toast.success(`Ownership transferred to ${res.newOwner.name}. You are now an editor.`);
+      setOpen(false);
+      setConfirmingTransfer(false);
+      setTransferEmail('');
+      setTransferTitle('');
+      onTransferred?.();
+      router.refresh();
     } else {
       toast.error(res.error);
     }
@@ -281,6 +310,81 @@ export function ShareDialog({
               );
             })}
           </div>
+
+          {isOwner && (
+            <div className="mt-4 space-y-2 rounded-xl border border-danger/30 bg-danger/5 p-3">
+              <p className="text-xs font-semibold text-foreground">Transfer ownership</p>
+              <p className="text-[11px] text-muted-foreground">
+                Hand this mission to someone who already uses Lockin. They become the owner and you
+                become an editor. Only the owner can share, archive or delete it.
+              </p>
+              {!confirmingTransfer ? (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    type="email"
+                    list="transfer-members"
+                    value={transferEmail}
+                    onChange={(e) => setTransferEmail(e.target.value)}
+                    placeholder="new-owner@email.com"
+                    className="text-xs flex-1"
+                    autoComplete="off"
+                  />
+                  <datalist id="transfer-members">
+                    {members
+                      .filter((m) => !m.isOwner)
+                      .map((m) => (
+                        <option key={m.userId} value={m.email} />
+                      ))}
+                  </datalist>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!transferEmail.trim()}
+                    onClick={() => setConfirmingTransfer(true)}
+                    className="text-xs border-danger/40 text-danger hover:bg-danger/10"
+                  >
+                    Transfer…
+                  </Button>
+                </div>
+              ) : (
+                <form onSubmit={handleTransfer} className="space-y-2">
+                  <p className="text-[11px] text-foreground">
+                    Transfer <strong>{missionTitle}</strong> to <strong>{transferEmail}</strong>? To
+                    confirm, type the mission title below.
+                  </p>
+                  <Input
+                    value={transferTitle}
+                    onChange={(e) => setTransferTitle(e.target.value)}
+                    placeholder={missionTitle}
+                    className="text-xs"
+                    autoComplete="off"
+                    required
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setConfirmingTransfer(false)}
+                      className="text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={busy === 'transfer' || transferTitle.trim() !== missionTitle}
+                      className="bg-danger hover:bg-danger/90 text-white text-xs gap-1.5"
+                    >
+                      {busy === 'transfer' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      Transfer ownership
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
 
           {!isOwner && (
             <div className="flex justify-end pt-3">

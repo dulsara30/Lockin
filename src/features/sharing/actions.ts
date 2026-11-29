@@ -4,6 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { auth } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { requireMissionAccess, AccessError } from '@/server/dal/access';
+import { getMissionById } from '@/server/dal/missions';
+import { transferOwnership } from '@/server/dal/transfer';
 import {
   addMember,
   leaveMission,
@@ -15,6 +17,7 @@ import {
   addMemberSchema,
   removeMemberSchema,
   updateMemberRoleSchema,
+  transferOwnershipSchema,
   AddMemberInput,
 } from './schemas';
 
@@ -29,6 +32,7 @@ async function getRequiredUserId(): Promise<string> {
 function toError(error: unknown) {
   const known =
     error instanceof AccessError ||
+    (error instanceof Error && error.name === 'ToolError') ||
     (error instanceof Error &&
       /^(No Lockin account|You already own|A mission can be shared|That person already|Member not found|Mission not found|Unauthorized)/.test(
         error.message
@@ -123,6 +127,44 @@ export async function actionLeaveMission(missionId: string) {
     await leaveMission(userId, missionId);
     refresh(missionId);
     return { success: true as const };
+  } catch (error) {
+    return toError(error);
+  }
+}
+
+/**
+ * Hands the mission to another existing Lockin user. The current owner becomes an editor.
+ * Owner only; the title must be retyped to confirm.
+ */
+export async function actionTransferOwnership(raw: unknown) {
+  try {
+    const userId = await getRequiredUserId();
+    const parsed = transferOwnershipSchema.safeParse(raw);
+    if (!parsed.success) {
+      return { success: false as const, error: parsed.error.issues[0]?.message || 'Invalid input' };
+    }
+    const { missionId, email, confirmTitle } = parsed.data;
+
+    await requireMissionAccess(userId, missionId, 'owner');
+    const mission = await getMissionById(userId, missionId);
+    if (!mission) return { success: false as const, error: 'Mission not found' };
+    if (confirmTitle !== mission.title) {
+      return {
+        success: false as const,
+        error: 'The title you typed does not match this mission.',
+      };
+    }
+
+    const limit = await checkRateLimit(`transfer:${userId}`, 5, 3600);
+    if (!limit.success) {
+      return { success: false as const, error: 'Too many transfer attempts. Try again later.' };
+    }
+
+    const target = await transferOwnership(userId, missionId, email);
+    refresh(missionId);
+    revalidatePath('/today');
+    revalidatePath('/insights');
+    return { success: true as const, newOwner: { name: target.name, email: target.email } };
   } catch (error) {
     return toError(error);
   }
