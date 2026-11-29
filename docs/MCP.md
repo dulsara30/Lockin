@@ -51,7 +51,7 @@ Tools above the granted level are hidden from Claude entirely. Everything goes t
 
 ### Ask-first for critical tools (enforced by the server)
 
-`delete_step`, `delete_runway`, `archive_mission`, `add_member`, `update_member_role`, `remove_member`, `transfer_ownership` (hand a mission you own to another existing Lockin user; you become an editor) and `leave_mission` never run on the first call. The first call returns a preview of the exact impact and a signed single-use token bound to that exact call (5 minute expiry). Claude must show you the preview, get your approval, then repeat the call with the token.
+`delete_step`, `delete_runway`, `archive_mission`, `add_member`, `update_member_role`, `remove_member`, `transfer_ownership` (hand a mission you own to another existing Lockin user; you become an editor; it also requires you to type the exact mission title) and `leave_mission` never run on the first call. The first call returns a preview of the exact impact and a signed single-use token bound to that exact call (5 minute expiry). Claude must show you the preview, get your approval, then repeat the call with the token.
 
 ### Deliberately not available
 

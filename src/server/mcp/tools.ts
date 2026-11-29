@@ -191,6 +191,19 @@ const scheduleInput = {
   skipDates: z.array(ymdString).max(60).optional(),
 };
 
+/** Owner check plus the typed-title confirmation used before transferring ownership. */
+async function requireTitleMatch(userId: string, missionId: string, confirmTitle: string) {
+  await requireMissionAccess(userId, missionId, 'owner');
+  const mission = await getMissionById(userId, missionId);
+  if (!mission) throw new ToolError('Mission not found');
+  if (confirmTitle !== mission.title) {
+    throw new ToolError(
+      'The typed title does not match this mission. Ask the user to type the mission title exactly.'
+    );
+  }
+  return mission;
+}
+
 async function persistPlan(
   actorId: string,
   plan: ParsedPlan,
@@ -1327,19 +1340,27 @@ export const tools: ToolDef[] = [
     name: 'transfer_ownership',
     title: 'Transfer mission ownership',
     description:
-      'Hands a mission you own to another existing Lockin user (by email). They become the owner and you become an editor; you cannot undo it yourself. Everything in the mission moves with it.',
+      'TRANSFERS OWNERSHIP of a mission you own to another existing Lockin user (by email). This IS how ownership is transferred: do not substitute add_member. They become the owner and you become an editor; you cannot undo it yourself. Needs two confirmations: the user types the exact mission title (confirmTitle), then approves the preview.',
     tier: 'critical',
-    input: z.object({ missionId: id, email: z.string().trim().max(254).email() }),
-    async preview({ missionId, email }, { userId }) {
-      await requireMissionAccess(userId, missionId, 'owner');
-      const [mission, target] = await Promise.all([
-        getMissionById(userId, missionId),
-        findTransferTarget(userId, email),
-      ]);
-      return `Will transfer the mission "${mission?.title}" with all its runways, steps and history to ${target.name} (${target.email}). They become the OWNER (can share, archive, delete and transfer it); you become an editor and can no longer manage sharing, archive or delete it. Only the new owner can give it back.`;
+    input: z.object({
+      missionId: id,
+      email: z.string().trim().max(254).email(),
+      confirmTitle: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .describe(
+          'The exact mission title, typed by the user to confirm. Ask the user to type it; never fill it in yourself.'
+        ),
+    }),
+    async preview({ missionId, email, confirmTitle }, { userId }) {
+      const mission = await requireTitleMatch(userId, missionId, confirmTitle);
+      const target = await findTransferTarget(userId, email);
+      return `Will transfer the mission "${mission.title}" with all its runways, steps and history to ${target.name} (${target.email}). They become the OWNER (can share, archive, delete and transfer it); you become an editor and can no longer manage sharing, archive or delete it. Only the new owner can give it back.`;
     },
-    async run({ missionId, email }, { userId }) {
-      await requireMissionAccess(userId, missionId, 'owner');
+    async run({ missionId, email, confirmTitle }, { userId }) {
+      await requireTitleMatch(userId, missionId, confirmTitle);
       const limit = await checkRateLimit(`transfer:${userId}`, 5, 3600);
       if (!limit.success) throw new ToolError('Too many transfer attempts. Try again later.');
       const target = await transferOwnership(userId, missionId, email.toLowerCase());
