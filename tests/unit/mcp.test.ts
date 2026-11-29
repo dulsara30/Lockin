@@ -270,6 +270,8 @@ describe('Lockin tool catalog invariants', () => {
         'archive_mission',
         'delete_runway',
         'delete_step',
+        'leave_mission',
+        'transfer_ownership',
         'remove_member',
         'update_member_role',
       ].sort()
@@ -328,6 +330,92 @@ describe('scheduling tools', () => {
     const mission = tools.find((t) => t.name === 'update_mission')!;
     for (const k of ['dayCount', 'startDate', 'deadline', 'startOn']) {
       expect(Object.keys(mission.input.shape)).not.toContain(k);
+    }
+  });
+});
+
+describe('tool date inputs', () => {
+  const byName = (n: string) => tools.find((t) => t.name === n)!;
+
+  it('accepts real YYYY-MM-DD dates (regression: the pattern once matched only the letter d)', () => {
+    const ok = { title: 'T', dayCount: 5, startOn: '2026-12-01', endOn: undefined };
+    expect(byName('create_mission').input.safeParse(ok).success).toBe(true);
+    expect(
+      byName('create_runway').input.safeParse({
+        missionId: 'a'.repeat(24),
+        title: 'R',
+        startOn: '2026-12-01',
+        endOn: '2026-12-10',
+        skipDates: ['2026-12-05'],
+      }).success
+    ).toBe(true);
+    expect(
+      byName('save_plan').input.safeParse({
+        plan: { title: 'P', dayCount: 2, days: [] },
+        startOn: '2026-12-01',
+      }).success
+    ).toBe(true);
+    expect(
+      byName('shift_runway').input.safeParse({ runwayId: 'a'.repeat(24), startOn: '2026-12-01' })
+        .success
+    ).toBe(true);
+    expect(
+      byName('skip_dates').input.safeParse({
+        runwayId: 'a'.repeat(24),
+        add: ['2026-12-01'],
+        remove: ['2026-12-02'],
+      }).success
+    ).toBe(true);
+    expect(
+      byName('start_runway').input.safeParse({ runwayId: 'a'.repeat(24), startOn: '2026-12-01' })
+        .success
+    ).toBe(true);
+  });
+
+  it('rejects malformed or impossible dates', () => {
+    const t = byName('create_mission').input;
+    for (const bad of ['12/01/2026', '2026-1-1', '2026-02-30', '2026-13-01', 'dddd-dd-dd', '']) {
+      expect(t.safeParse({ title: 'T', dayCount: 5, startOn: bad }).success).toBe(false);
+    }
+  });
+
+  it('every published date pattern accepts a real date', () => {
+    for (const tool of tools) {
+      const props = (describeTool(tool).inputSchema as { properties: Record<string, any> })
+        .properties;
+      for (const [key, def] of Object.entries(props)) {
+        const pattern = def.pattern ?? def.items?.pattern;
+        if (pattern && /On$|Dates?$|^add$|^remove$/.test(key)) {
+          expect(new RegExp(pattern).test('2026-12-01'), tool.name + '.' + key).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe('tool parity with the app', () => {
+  const names = tools.map((t) => t.name);
+
+  it('covers the non-destructive things a normal user can do', () => {
+    for (const n of [
+      'mark_day_failed',
+      'get_step_time_logs',
+      'get_daily_brief',
+      'update_settings',
+      'transfer_ownership',
+      'leave_mission',
+    ]) {
+      expect(names).toContain(n);
+    }
+  });
+
+  it('transfer needs the confirmation step and keeps secrets out of settings', () => {
+    const t = tools.find((x) => x.name === 'transfer_ownership')!;
+    expect(t.tier).toBe('critical');
+    expect(typeof t.preview).toBe('function');
+    const settings = tools.find((x) => x.name === 'update_settings')!;
+    for (const k of ['strictSchedule', 'geminiApiKey', 'encryptedGeminiKey']) {
+      expect(Object.keys(settings.input.shape)).not.toContain(k);
     }
   });
 });

@@ -11,7 +11,11 @@ import {
   planSchema,
   ParsedPlan,
 } from '@/lib/templates/parser';
-import { generatePlanWithGemini, replanMissionWithGemini } from '@/lib/ai/gemini';
+import {
+  generateDailyBriefWithGemini,
+  generatePlanWithGemini,
+  replanMissionWithGemini,
+} from '@/lib/ai/gemini';
 import {
   createMission,
   getMissionById,
@@ -25,6 +29,7 @@ import {
   getRunwayById,
   getRunwayByMission,
   getRunwaysByMission,
+  markDayFailed,
   startDay,
   syncMissionToRunway,
   updateRunway,
@@ -46,7 +51,8 @@ import { getInsightsData } from '@/server/dal/insights';
 import { getTemplateById, getTemplates, saveMissionAsTemplate } from '@/server/dal/templates';
 import { getUserSettings } from '@/server/dal/settings';
 import { checkAiUsage } from '@/server/dal/aiUsage';
-import { startTimeLog, stopTimeLog } from '@/server/dal/timeLogs';
+import { getTimeLogsByStep, startTimeLog, stopTimeLog } from '@/server/dal/timeLogs';
+import { findTransferTarget, transferOwnership } from '@/server/dal/transfer';
 import {
   addMember,
   listMembers,
@@ -54,6 +60,7 @@ import {
   updateMemberRole,
   getSharedMissions,
   getMemberCounts,
+  leaveMission,
 } from '@/server/dal/members';
 import { getUserProfile } from '@/server/dal/mcp';
 import { requireMissionAccess, requireRunwayAccess, requireStepAccess } from '@/server/dal/access';
@@ -64,6 +71,7 @@ import {
   dateForDay,
   dayStateFor,
   endOn as scheduleEndOn,
+  isYmd,
 } from '@/lib/calendar';
 import {
   getRunwayCalendar,
@@ -165,27 +173,22 @@ function scheduleResult(res: Awaited<ReturnType<typeof startRunway>>): {
   return { applied: res.applied, calendar: res.calendar };
 }
 
+/** A real calendar date as YYYY-MM-DD. */
+const ymdString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-01')
+  .refine(isYmd, 'Not a real calendar date');
+
 const scheduleInput = {
-  startOn: z
-    .string()
-    .regex(/^d{4}-d{2}-d{2}$/)
-    .optional()
-    .describe('Start date YYYY-MM-DD (not in the past)'),
-  endOn: z
-    .string()
-    .regex(/^d{4}-d{2}-d{2}$/)
-    .optional()
-    .describe('End date YYYY-MM-DD'),
+  startOn: ymdString.optional().describe('Start date YYYY-MM-DD (not in the past)'),
+  endOn: ymdString.optional().describe('End date YYYY-MM-DD'),
   workingWeekdays: z
     .array(z.number().int().min(0).max(6))
     .min(1)
     .max(7)
     .optional()
     .describe('Working weekdays, 0=Sunday..6=Saturday. Defaults to the user setting.'),
-  skipDates: z
-    .array(z.string().regex(/^d{4}-d{2}-d{2}$/))
-    .max(60)
-    .optional(),
+  skipDates: z.array(ymdString).max(60).optional(),
 };
 
 async function persistPlan(
@@ -953,7 +956,7 @@ export const tools: ToolDef[] = [
     tier: 'write',
     input: z.object({
       runwayId: id,
-      startOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startOn: ymdString,
       dryRun: z.boolean().optional(),
     }),
     async run({ runwayId, startOn, dryRun }, { userId }) {
@@ -1009,14 +1012,8 @@ export const tools: ToolDef[] = [
     tier: 'write',
     input: z.object({
       runwayId: id,
-      add: z
-        .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
-        .max(60)
-        .default([]),
-      remove: z
-        .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
-        .max(60)
-        .default([]),
+      add: z.array(ymdString).max(60).default([]),
+      remove: z.array(ymdString).max(60).default([]),
       dryRun: z.boolean().optional(),
     }),
     async run({ runwayId, add, remove, dryRun }, { userId }) {
@@ -1029,14 +1026,22 @@ export const tools: ToolDef[] = [
   },
   {
     name: 'update_settings',
-    title: 'Update calendar settings',
+    title: 'Update settings',
     description:
-      'Changes your default working weekdays (0=Sunday..6=Saturday), hours per day and timezone for NEW runways. Strict mode (no past dates) can only be changed in the app.',
+      'Changes your preferences: default working weekdays (0=Sunday..6=Saturday), hours per day, timezone, week start, hours per weekday, theme, accent color and density. Strict mode (no past dates), API keys and account data can only be changed in the app.',
     tier: 'write',
     input: z.object({
       workingWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
       workHoursPerDay: z.number().int().min(1).max(24).optional(),
       timezone: z.string().min(1).max(64).optional(),
+      weekStart: z.union([z.literal(0), z.literal(1), z.literal(6)]).optional(),
+      capacityByWeekday: z.record(z.number().min(0).max(24)).optional(),
+      theme: z.enum(['dark', 'light', 'system']).optional(),
+      accent: z
+        .string()
+        .regex(/^#[0-9A-Fa-f]{6}$/)
+        .optional(),
+      density: z.enum(['compact', 'comfortable']).optional(),
     }),
     async run(changes, { userId }) {
       if (changes.timezone) {
@@ -1051,8 +1056,58 @@ export const tools: ToolDef[] = [
         workingWeekdays: updated.workingWeekdays,
         workHoursPerDay: updated.workHoursPerDay,
         timezone: updated.timezone,
+        weekStart: updated.weekStart,
+        capacityByWeekday: updated.capacityByWeekday,
+        theme: updated.theme,
+        accent: updated.accent,
+        density: updated.density,
         strictSchedule: updated.strictSchedule,
       };
+    },
+  },
+  {
+    name: 'mark_day_failed',
+    title: 'Mark day as missed',
+    description:
+      'Flags a day of a runway as missed (its 24-hour window passed with unfinished tasks). Use replan_preview afterwards to rebalance.',
+    tier: 'write',
+    input: z.object({ runwayId: id, dayIndex }),
+    async run({ runwayId, dayIndex: d }, { userId }) {
+      const access = await requireRunwayAccess(userId, runwayId, 'editor');
+      const r = await markDayFailed(access.ownerId, runwayId, d);
+      if (!r) throw new ToolError('Runway not found');
+      return { success: true };
+    },
+  },
+  {
+    name: 'get_step_time_logs',
+    title: 'Get step time logs',
+    description: 'Your recent time log sessions on a step (most recent first).',
+    tier: 'read',
+    input: z.object({ stepId: id }),
+    async run({ stepId }, { userId }) {
+      await requireStepAccess(userId, stepId, 'viewer');
+      return clean(await getTimeLogsByStep(userId, stepId));
+    },
+  },
+  {
+    name: 'get_daily_brief',
+    title: 'Get daily brief (AI)',
+    description:
+      "A short AI-written briefing of today's plan. Uses your daily AI quota (falls back to a plain summary).",
+    tier: 'read',
+    openWorld: true,
+    input: z.object({}),
+    async run(_a, { userId }) {
+      const today = await getTodayDashboardData(userId);
+      const brief = await generateDailyBriefWithGemini({
+        userId,
+        totalSteps: today.todaySteps.length,
+        completedSteps: today.todaySteps.filter((s) => s.status === 'done').length,
+        overdueSteps: 0,
+        nextStepTitle: today.nextUpStep?.title,
+      });
+      return { brief };
     },
   },
   {
@@ -1265,6 +1320,53 @@ export const tools: ToolDef[] = [
       } catch (e) {
         throw new ToolError(e instanceof Error ? e.message : 'Could not remove member');
       }
+      return { success: true };
+    },
+  },
+  {
+    name: 'transfer_ownership',
+    title: 'Transfer mission ownership',
+    description:
+      'Hands a mission you own to another existing Lockin user (by email). They become the owner and you become an editor; you cannot undo it yourself. Everything in the mission moves with it.',
+    tier: 'critical',
+    input: z.object({ missionId: id, email: z.string().trim().max(254).email() }),
+    async preview({ missionId, email }, { userId }) {
+      await requireMissionAccess(userId, missionId, 'owner');
+      const [mission, target] = await Promise.all([
+        getMissionById(userId, missionId),
+        findTransferTarget(userId, email),
+      ]);
+      return `Will transfer the mission "${mission?.title}" with all its runways, steps and history to ${target.name} (${target.email}). They become the OWNER (can share, archive, delete and transfer it); you become an editor and can no longer manage sharing, archive or delete it. Only the new owner can give it back.`;
+    },
+    async run({ missionId, email }, { userId }) {
+      await requireMissionAccess(userId, missionId, 'owner');
+      const limit = await checkRateLimit(`transfer:${userId}`, 5, 3600);
+      if (!limit.success) throw new ToolError('Too many transfer attempts. Try again later.');
+      const target = await transferOwnership(userId, missionId, email.toLowerCase());
+      return {
+        success: true,
+        newOwner: { name: target.name, email: target.email },
+        yourRole: 'editor',
+      };
+    },
+  },
+  {
+    name: 'leave_mission',
+    title: 'Leave a shared mission',
+    description:
+      'Removes YOUR OWN access to a mission someone shared with you. Owners cannot leave.',
+    tier: 'critical',
+    input: z.object({ missionId: id }),
+    async preview({ missionId }, { userId }) {
+      const access = await requireMissionAccess(userId, missionId, 'viewer');
+      if (access.role === 'owner') throw new ToolError('Owners cannot leave their own mission.');
+      const m = await getMissionById(access.ownerId, missionId);
+      return `Will remove your access to "${m?.title}". You will not see it again unless the owner shares it with you.`;
+    },
+    async run({ missionId }, { userId }) {
+      const access = await requireMissionAccess(userId, missionId, 'viewer');
+      if (access.role === 'owner') throw new ToolError('Owners cannot leave their own mission.');
+      await leaveMission(userId, missionId);
       return { success: true };
     },
   },

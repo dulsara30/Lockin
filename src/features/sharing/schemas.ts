@@ -27,4 +27,16 @@ export const removeMemberSchema = z.object({
   memberUserId: memberId,
 });
 
+export const transferOwnershipSchema = z.object({
+  missionId: objectId,
+  email: z
+    .string()
+    .trim()
+    .max(254)
+    .email('Enter a valid email address')
+    .transform((v) => v.toLowerCase()),
+  // The owner must retype the mission title to confirm this irreversible-for-them action
+  confirmTitle: z.string().trim().min(1).max(200),
+});
+
 export type AddMemberInput = z.input<typeof addMemberSchema>;
