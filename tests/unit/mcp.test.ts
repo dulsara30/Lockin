@@ -413,6 +413,9 @@ describe('tool parity with the app', () => {
     const t = tools.find((x) => x.name === 'transfer_ownership')!;
     expect(t.tier).toBe('critical');
     expect(typeof t.preview).toBe('function');
+    const base = { missionId: 'a'.repeat(24), email: 'new@x.io' };
+    expect(t.input.safeParse(base).success).toBe(false); // the typed title is mandatory
+    expect(t.input.safeParse({ ...base, confirmTitle: 'My Mission' }).success).toBe(true);
     const settings = tools.find((x) => x.name === 'update_settings')!;
     for (const k of ['strictSchedule', 'geminiApiKey', 'encryptedGeminiKey']) {
       expect(Object.keys(settings.input.shape)).not.toContain(k);
