@@ -64,6 +64,7 @@ import {
   dateForDay,
   dayStateFor,
   endOn as scheduleEndOn,
+  isYmd,
 } from '@/lib/calendar';
 import {
   getRunwayCalendar,
@@ -165,27 +166,22 @@ function scheduleResult(res: Awaited<ReturnType<typeof startRunway>>): {
   return { applied: res.applied, calendar: res.calendar };
 }
 
+/** A real calendar date as YYYY-MM-DD. */
+const ymdString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-01')
+  .refine(isYmd, 'Not a real calendar date');
+
 const scheduleInput = {
-  startOn: z
-    .string()
-    .regex(/^d{4}-d{2}-d{2}$/)
-    .optional()
-    .describe('Start date YYYY-MM-DD (not in the past)'),
-  endOn: z
-    .string()
-    .regex(/^d{4}-d{2}-d{2}$/)
-    .optional()
-    .describe('End date YYYY-MM-DD'),
+  startOn: ymdString.optional().describe('Start date YYYY-MM-DD (not in the past)'),
+  endOn: ymdString.optional().describe('End date YYYY-MM-DD'),
   workingWeekdays: z
     .array(z.number().int().min(0).max(6))
     .min(1)
     .max(7)
     .optional()
     .describe('Working weekdays, 0=Sunday..6=Saturday. Defaults to the user setting.'),
-  skipDates: z
-    .array(z.string().regex(/^d{4}-d{2}-d{2}$/))
-    .max(60)
-    .optional(),
+  skipDates: z.array(ymdString).max(60).optional(),
 };
 
 async function persistPlan(
@@ -953,7 +949,7 @@ export const tools: ToolDef[] = [
     tier: 'write',
     input: z.object({
       runwayId: id,
-      startOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startOn: ymdString,
       dryRun: z.boolean().optional(),
     }),
     async run({ runwayId, startOn, dryRun }, { userId }) {
@@ -1009,14 +1005,8 @@ export const tools: ToolDef[] = [
     tier: 'write',
     input: z.object({
       runwayId: id,
-      add: z
-        .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
-        .max(60)
-        .default([]),
-      remove: z
-        .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
-        .max(60)
-        .default([]),
+      add: z.array(ymdString).max(60).default([]),
+      remove: z.array(ymdString).max(60).default([]),
       dryRun: z.boolean().optional(),
     }),
     async run({ runwayId, add, remove, dryRun }, { userId }) {
